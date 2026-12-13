@@ -19,7 +19,7 @@ let
   };
 in
 pkgs.mkShell {
-  packages = [ (py.withPackages (ps: [ obd ps.tkinter ])) ];
+  packages = [ (py.withPackages (ps: [ obd ps.tkinter ps.ttkbootstrap ])) ];
   shellHook = ''
     echo "Run: python obd_gui.py   (or: python obd_gui.py --demo)"
   '';

@@ -10,7 +10,8 @@ import random
 import sys
 import threading
 import tkinter as tk
-from tkinter import messagebox, ttk
+
+import ttkbootstrap as tb
 
 DEMO = "--demo" in sys.argv
 
@@ -150,71 +151,100 @@ class Worker(threading.Thread):
 
 
 # ---------------------------------------------------------------- GUI
-class App(tk.Tk):
+# gauges at the top: (python-OBD name, title, min, max, warn-above)
+GAUGES = [
+    ("RPM", "RPM", 0, 7000, 5000),
+    ("SPEED", "km/h", 0, 200, None),
+    ("COOLANT_TEMP", "Coolant °C", -40, 130, 105),
+    ("ENGINE_LOAD", "Load %", 0, 100, None),
+]
+GAUGE_NAMES = {g[0] for g in GAUGES}
+
+
+class App(tb.Window):
     def __init__(self):
-        super().__init__()
-        self.title("OBD viewer" + (" — DEMO" if DEMO else ""))
-        self.geometry("820x560")
-        self.minsize(700, 460)
+        super().__init__(title="OBD viewer" + (" — DEMO" if DEMO else ""),
+                         themename="bootstrap-dark", size=(1000, 700), minsize=(860, 600))
         self.q = queue.Queue()
         self.worker = None
-
-        style = ttk.Style(self)
-        style.configure("Big.TLabel", font=("TkDefaultFont", 16, "bold"))
-        style.configure("Mil.TLabel", font=("TkDefaultFont", 11, "bold"))
+        self.style.configure("Treeview", rowheight=26)
 
         # top bar
-        top = ttk.Frame(self, padding=8)
+        top = tb.Frame(self, padding=(12, 10))
         top.pack(fill="x")
-        ttk.Label(top, text="Port").pack(side="left")
+        tb.Label(top, text="Port").pack(side="left")
         self.port = tk.StringVar(value="/dev/ttyUSB0")
-        ttk.Entry(top, textvariable=self.port, width=16).pack(side="left", padx=6)
-        self.btn_conn = ttk.Button(top, text="Connect", command=self.toggle_connect)
+        tb.Entry(top, textvariable=self.port, width=16).pack(side="left", padx=6)
+        self.btn_conn = tb.Button(top, text="Connect", bootstyle="success",
+                                  command=self.toggle_connect, width=11)
         self.btn_conn.pack(side="left")
+        self.live_on = tk.BooleanVar(value=True)
+        self.chk_live = tb.Checkbutton(top, text="Live data", variable=self.live_on,
+                                       bootstyle="round-toggle", command=self.toggle_live,
+                                       state="disabled")
+        self.chk_live.pack(side="right")
         self.status = tk.StringVar(value="Not connected")
-        ttk.Label(top, textvariable=self.status).pack(side="left", padx=12)
+        self.status_lbl = tb.Label(top, textvariable=self.status, bootstyle="secondary")
+        self.status_lbl.pack(side="left", padx=14)
 
-        body = ttk.Panedwindow(self, orient="horizontal")
-        body.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        # gauges
+        grow = tb.Frame(self, padding=(12, 0))
+        grow.pack(fill="x")
+        self.meters = {}
+        for i, (name, title, lo, hi, _) in enumerate(GAUGES):
+            m = tb.Meter(grow, meter_size=170, meter_type="semi", meter_thickness=12,
+                         amount_min=lo, amount_total=hi, amount_used=lo, subtext=title,
+                         bootstyle="info", text_font="-size 18 -weight bold",
+                         stripe_thickness=0)
+            m.grid(row=0, column=i, padx=6, pady=(4, 0), sticky="n")
+            grow.columnconfigure(i, weight=1)
+            self.meters[name] = m
+
+        body = tb.Panedwindow(self, orient="horizontal")
+        body.pack(fill="both", expand=True, padx=12, pady=(0, 12))
 
         # left: fault codes
-        left = ttk.Labelframe(body, text="Fault codes", padding=8)
+        left = tb.Labelframe(body, text=" Fault codes ", padding=10)
         body.add(left, weight=3)
         self.mil = tk.StringVar(value="Check engine light: –")
-        self.mil_lbl = ttk.Label(left, textvariable=self.mil, style="Mil.TLabel")
-        self.mil_lbl.pack(anchor="w", pady=(0, 6))
-        self.tree = ttk.Treeview(left, columns=("code", "kind", "desc"), show="headings", height=10)
-        for col, txt, w in (("code", "Code", 70), ("kind", "Type", 70), ("desc", "Description", 300)):
-            self.tree.heading(col, text=txt)
+        self.mil_lbl = tb.Label(left, textvariable=self.mil, padding=(10, 6),
+                                font="-size 11 -weight bold", bootstyle="inverse-secondary")
+        self.mil_lbl.pack(fill="x", pady=(0, 8))
+        self.tree = tb.Treeview(left, columns=("code", "kind", "desc"), show="headings", height=8)
+        for col, txt, w in (("code", "Code", 70), ("kind", "Type", 75), ("desc", "Description", 300)):
+            self.tree.heading(col, text=txt, anchor="w")
             self.tree.column(col, width=w, stretch=(col == "desc"))
+        self.tree.tag_configure("Pending", foreground="#f0ad4e")
         self.tree.pack(fill="both", expand=True)
-        btns = ttk.Frame(left)
-        btns.pack(fill="x", pady=(6, 0))
-        self.btn_read = ttk.Button(btns, text="Read codes", command=lambda: self.send("codes"), state="disabled")
+        btns = tb.Frame(left)
+        btns.pack(fill="x", pady=(8, 0))
+        self.btn_read = tb.Button(btns, text="Read codes", bootstyle="primary",
+                                  command=lambda: self.send("codes"), state="disabled")
         self.btn_read.pack(side="left")
-        self.btn_clear = ttk.Button(btns, text="Clear codes…", command=self.clear, state="disabled")
-        self.btn_clear.pack(side="left", padx=6)
-        ttk.Label(left, text="Codes without a description are VW-specific: search the code + 'Caddy'.",
-                  foreground="gray", wraplength=420).pack(anchor="w", pady=(6, 0))
+        self.btn_clear = tb.Button(btns, text="Clear codes…", bootstyle="danger-outline",
+                                   command=self.clear, state="disabled")
+        self.btn_clear.pack(side="left", padx=8)
         self.detail = tk.StringVar()
-        ttk.Label(left, textvariable=self.detail, wraplength=420).pack(anchor="w", pady=(4, 0))
+        tb.Label(left, textvariable=self.detail, wraplength=460).pack(anchor="w", pady=(8, 0))
+        tb.Label(left, text="Codes without a description are VW-specific: search the code + 'Caddy'.",
+                 bootstyle="secondary", wraplength=460).pack(anchor="w", pady=(4, 0))
         self.tree.bind("<<TreeviewSelect>>", lambda e: self.detail.set(
             " — ".join(str(v) for v in self.tree.item(self.tree.focus())["values"] if v)))
 
-        # right: live data
-        right = ttk.Labelframe(body, text="Live data", padding=8)
+        # right: the rest of the live data
+        right = tb.Labelframe(body, text=" Live data ", padding=10)
         body.add(right, weight=2)
-        self.live_on = tk.BooleanVar(value=False)
-        self.chk_live = ttk.Checkbutton(right, text="Update live", variable=self.live_on,
-                                        command=self.toggle_live, state="disabled")
-        self.chk_live.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 6))
         self.vals = {}
-        for i, (label, name, unit, _) in enumerate(LIVE, start=1):
-            ttk.Label(right, text=label).grid(row=i, column=0, sticky="w", pady=2)
+        row = 0
+        for label, name, unit, _ in LIVE:
+            if name in GAUGE_NAMES:
+                continue
+            tb.Label(right, text=label, bootstyle="secondary").grid(row=row, column=0, sticky="w", pady=3)
             v = tk.StringVar(value="–")
-            ttk.Label(right, textvariable=v, style="Big.TLabel" if name in ("RPM", "COOLANT_TEMP") else "TLabel",
-                      width=12, anchor="e").grid(row=i, column=1, sticky="e", padx=(12, 0))
+            tb.Label(right, textvariable=v, font="-size 11 -weight bold", anchor="e").grid(
+                row=row, column=1, sticky="e", padx=(12, 0))
             self.vals[name] = v
+            row += 1
         right.columnconfigure(1, weight=1)
 
         self.protocol("WM_DELETE_WINDOW", self.on_close)
@@ -226,7 +256,7 @@ class App(tk.Tk):
             self.worker.stop.set()
             self.btn_conn.config(state="disabled")
             return
-        self.status.set("Connecting… (can take ~10 s)")
+        self.set_status("Connecting… (can take ~10 s)", "warning")
         self.btn_conn.config(state="disabled")
         self.worker = Worker(self.port.get(), self.q)
         self.worker.start()
@@ -240,13 +270,19 @@ class App(tk.Tk):
             (self.worker.live.set if self.live_on.get() else self.worker.live.clear)()
 
     def clear(self):
-        if messagebox.askyesno(
-                "Clear fault codes",
-                "Clear all stored codes and turn off the check engine light?\n\n"
-                "Do this with the ignition on and the engine OFF. It also resets the "
-                "readiness monitors, so note the codes first — and a car with unset "
-                "monitors may fail an emissions inspection until it has been driven a while."):
+        answer = tb.Messagebox.yesno(
+            "Clear all stored codes and turn off the check engine light?\n\n"
+            "Do this with the ignition on and the engine OFF. It also resets the "
+            "readiness monitors, so note the codes first — and a car with unset "
+            "monitors may fail an emissions inspection until it has been driven a while.",
+            "Clear fault codes", parent=self, localize=False,
+            buttons=["Cancel", "Clear codes:danger"], default="Cancel")
+        if answer == "Clear codes":
             self.send("clear")
+
+    def set_status(self, text, style="secondary"):
+        self.status.set(text)
+        self.status_lbl.config(bootstyle=style)
 
     # -- messages from the worker
     def poll(self):
@@ -259,8 +295,8 @@ class App(tk.Tk):
         self.after(100, self.poll)
 
     def on_connected(self, proto):
-        self.status.set(f"Connected — {proto}")
-        self.btn_conn.config(text="Disconnect", state="normal")
+        self.set_status(f"Connected — {proto}", "success")
+        self.btn_conn.config(text="Disconnect", bootstyle="danger", state="normal")
         for w in (self.btn_read, self.btn_clear, self.chk_live):
             w.config(state="normal")
         self.toggle_live()
@@ -268,13 +304,13 @@ class App(tk.Tk):
     def on_disconnected(self, _):
         self.worker = None
         if not self.status.get().startswith(("Could not", "Connection lost")):
-            self.status.set("Not connected")
-        self.btn_conn.config(text="Connect", state="normal")
+            self.set_status("Not connected")
+        self.btn_conn.config(text="Connect", bootstyle="success", state="normal")
         for w in (self.btn_read, self.btn_clear, self.chk_live):
             w.config(state="disabled")
 
     def on_error(self, msg):
-        self.status.set(msg)
+        self.set_status(msg, "danger")
         self.btn_conn.config(state="normal")
         if msg.startswith("Could not"):
             self.worker = None
@@ -282,20 +318,31 @@ class App(tk.Tk):
     def on_status(self, st):
         if st is None:
             self.mil.set("Check engine light: unknown")
+            self.mil_lbl.config(bootstyle="inverse-secondary")
         else:
             on = "ON" if st["mil"] else "off"
             self.mil.set(f"Check engine light: {on}   ({st['count']} confirmed code(s))")
-            self.mil_lbl.config(foreground="#c0392b" if st["mil"] else "#1e8449")
+            self.mil_lbl.config(bootstyle="inverse-danger" if st["mil"] else "inverse-success")
 
     def on_codes(self, codes):
         self.tree.delete(*self.tree.get_children())
         if not codes:
             self.tree.insert("", "end", values=("", "", "No fault codes"))
         for code, kind, desc in codes:
-            self.tree.insert("", "end", values=(code, kind, desc or "(manufacturer-specific)"))
+            self.tree.insert("", "end", values=(code, kind, desc or "(manufacturer-specific)"),
+                             tags=(kind,))
 
     def on_value(self, item):
         name, val = item
+        if name in self.meters:
+            _, _, lo, hi, warn = next(g for g in GAUGES if g[0] == name)
+            m = self.meters[name]
+            if val is None:
+                m.configure(amount_used=lo)
+                return
+            m.configure(amount_used=max(lo, min(hi, round(val))),
+                        bootstyle="danger" if warn is not None and val > warn else "info")
+            return
         _, _, unit, dec = next(x for x in LIVE if x[1] == name)
         self.vals[name].set("n/a" if val is None else f"{val:.{dec}f} {unit}")
 
