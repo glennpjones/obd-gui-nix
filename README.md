@@ -2,6 +2,8 @@
 
 Basic GUI for reading engine fault codes and live data over OBD-II, using an OBDLink EX (USB) adapter.
 
+![OBD viewer in demo mode](docs/screenshot.png)
+
 ## Run
 
 Plug in the adapter, turn the ignition on, then:
