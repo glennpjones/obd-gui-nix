@@ -1,4 +1,4 @@
-# odb-gui-nix
+# obd-gui-nix
 
 Basic GUI for reading engine fault codes and live data over OBD-II, using an OBDLink EX (USB) adapter.
 
